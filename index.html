@@ -354,7 +354,7 @@ code { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--a
 <div id="app"></div>
 
 <script>
-const API = 'https://33f811c4bdbdccba-119-123-186-90.serveousercontent.com';
+const API = '';
 const STATUS_MAP = {
   '待发货': { cls: 's-dai', dot: '🕐', color: '#fbbf24' },
   '已发货': { cls: 's-yifa', dot: '📦', color: '#60a5fa' },
@@ -467,6 +467,8 @@ function renderNav() {
     { id:'dashboard', label:'📊 概览' },
     { id:'kol-list', label:'📺 KOL列表' },
     { id:'kanban', label:'📋 看板视图' },
+    { id:'youtube-seo', label:'🎬 YouTube SEO' },
+    { id:'blog-seo', label:'📝 博客 SEO' },
   ];
   return tabs.map(t =>
     `<div class="nav-item ${currentTab===t.id?'active':''}" onclick="switchTab('${t.id}')">${t.label}</div>`
@@ -528,6 +530,8 @@ function doRender() {
     case 'dashboard': renderDashboard(el); break;
     case 'kol-list': renderKolList(el); break;
     case 'kanban': renderKanban(el); break;
+    case 'youtube-seo': loadSeoData(); return; // loadSeoData handles its own render
+    case 'blog-seo': loadBlogData(); return; // loadBlogData handles its own render
     default: renderDashboard(el);
   }
   updateMonitorStatus();
@@ -1096,6 +1100,15 @@ function openSettings() {
             <input class="form-input" id="cfg-openai-key" value="${config.openai_key&&config.openai_key!=='******'?'******':''}" style="width:280px;" placeholder="sk-...">
           </div>
         </div>
+        <div class="setting-item">
+          <div class="setting-info">
+            <div class="setting-title">🔮 qclaw API Token</div>
+            <div class="setting-desc">用于生成 YouTube Shorts 标题和描述（推荐）<br><span style="color:var(--text3)">在 QClaw 小程序 → 设置 → API Token 中获取</span></div>
+          </div>
+          <div class="setting-control">
+            <input class="form-input" id="cfg-qclaw-token" value="${config.qclaw_api_token&&config.qclaw_api_token!=='******'?'******':''}" style="width:280px;" placeholder="qclaw-...">
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" onclick="this.closest('.modal-overlay').remove()">取消</button>
@@ -1110,17 +1123,846 @@ async function saveSettings() {
   try {
     const gmailPw = $('cfg-gmail-pw').value;
     const openaiKey = $('cfg-openai-key').value;
+    const qclawToken = $('cfg-qclaw-token').value;
     await api('POST', '/api/config', {
       gmail_user: $('cfg-gmail-user').value,
       gmail_password: gmailPw === '' ? '******' : (gmailPw || (config.gmail_password !== '******' ? config.gmail_password : '')),
       wecom_webhook: $('cfg-wecom-url').value,
       wecom_enabled: $('cfg-wecom-enabled').checked,
       openai_key: openaiKey === '' ? '******' : (openaiKey || (config.openai_key !== '******' ? config.openai_key : '')),
+      qclaw_api_token: qclawToken === '' ? '******' : (qclawToken || (config.qclaw_api_token !== '******' ? config.qclaw_api_token : '')),
       monitor_interval: 1
     });
     showToast('设置已保存', 'success');
     document.querySelector('.modal-overlay')?.remove();
     config = await api('GET', '/api/config');
+  } catch(e) { showToast(e.message, 'error'); }
+}
+
+// ── YouTube SEO ─────────────────────────────────────────
+let seoKeywords = [];
+let seoTotalUsage = 0;
+let seoCategories = [];
+let seoTab = 'generator'; // generator | keywords | history
+
+async function loadSeoData() {
+  try {
+    const [kwData, uploads] = await Promise.all([
+      api('GET', '/api/seo/keywords'),
+      api('GET', '/api/uploads')
+    ]);
+    seoKeywords = kwData.keywords || [];
+    seoTotalUsage = kwData.total_usage_count || 0;
+    seoCategories = kwData.categories || [];
+    renderSeoTab(kwData.keywords, uploads || []);
+  } catch(e) {
+    $('main-content').innerHTML = `<div class="card"><div class="card-body"><div style="color:var(--error)">加载SEO数据失败: ${e.message}</div></div></div>`;
+  }
+}
+
+function renderSeoTab(keywords, uploads) {
+  const subTabs = [
+    { id:'generator', label:'✨ 生成标题' },
+    { id:'keywords', label:`📚 关键词库 (${seoTotalUsage}次)` },
+    { id:'history', label:`📋 上传记录 (${uploads.length})` },
+  ];
+  $('main-content').innerHTML = `
+    <div style="display:flex;gap:8px;margin-bottom:24px;" id="seo-sub-tabs">
+      ${subTabs.map(t => `<div class="nav-item ${seoTab===t.id?'active':''}" onclick="switchSeoTab('${t.id}')">${t.label}</div>`).join('')}
+    </div>
+    <div id="seo-content"></div>
+  `;
+  switch (seoTab) {
+    case 'generator': renderSeoGenerator(); break;
+    case 'keywords': renderSeoKeywords(keywords); break;
+    case 'history': renderSeoHistory(uploads); break;
+  }
+}
+
+function switchSeoTab(tab) {
+  seoTab = tab;
+  loadSeoData();
+}
+
+// ── SEO Generator ───────────────────────────────────────
+let selectedKeywords = [];
+
+function renderSeoGenerator() {
+  const selectedTags = selectedKeywords.map(k => {
+    const kw = seoKeywords.find(x => x.id === k);
+    if (!kw) return '';
+    return `<span class="tag-chip" style="background:rgba(59,130,246,0.15);border-color:var(--accent);color:var(--accent)">
+      #${esc(kw.keyword)} <span style="cursor:pointer;margin-left:4px;" onclick="removeSeoKw(${k})">×</span>
+    </span>`;
+  }).join('');
+
+  $('seo-content').innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;">
+      <div>
+        <div class="card">
+          <div class="card-header"><div class="card-title">📝 视频内容 / 大纲</div></div>
+          <div class="card-body">
+            <div class="form-group">
+              <label class="form-label">视频主题（用英文描述）</label>
+              <textarea class="form-textarea" id="seo-topic" rows="5" placeholder="例：I tested the new Anker 65W charger with my MacBook Pro for a week. Here's what happened..." style="min-height:120px;"></textarea>
+            </div>
+            <div class="form-group" style="margin-top:16px;">
+              <label class="form-label">选择本视频涉及的关键词</label>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;min-height:36px;padding:8px;background:var(--bg);border:1px solid var(--border);border-radius:8px;margin-bottom:10px;">
+                ${selectedTags || '<span style="color:var(--text3);font-size:13px;">点击下方标签选择</span>'}
+              </div>
+              <div id="kw-suggestions" style="display:flex;flex-wrap:wrap;gap:6px;">
+                ${seoKeywords.slice(0,20).map(k => `
+                  <span class="tag-chip ${selectedKeywords.includes(k.id)?'selected':''}" onclick="toggleSeoKw(${k.id},'${esc(k.keyword)}')"
+                    style="${selectedKeywords.includes(k.id)?'background:rgba(59,130,246,0.15);border-color:var(--accent);color:var(--accent);':''}cursor:pointer">
+                    #${esc(k.keyword)} <span style="font-size:11px;color:var(--text3)">${k.usage_count}</span>
+                  </span>`).join('')}
+              </div>
+            </div>
+            <div style="margin-top:16px;">
+              <button class="btn btn-primary" id="gen-btn" onclick="generateTitles()" style="width:100%;">
+                🚀 生成标题 & 描述
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <div class="card-header"><div class="card-title">✨ 生成结果</div></div>
+          <div class="card-body" id="gen-results">
+            <div class="empty-state" style="padding:40px;">
+              <div class="empty-icon">🤖</div>
+              <div class="empty-title">点击生成按钮开始</div>
+              <div class="empty-desc">填写视频主题，勾选关键词，等待AI生成</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function toggleSeoKw(id, keyword) {
+  if (selectedKeywords.includes(id)) {
+    selectedKeywords = selectedKeywords.filter(k => k !== id);
+  } else {
+    selectedKeywords.push(id);
+  }
+  // 重新渲染当前 tab 内容（保留 topic 输入）
+  const topic = $('seo-topic')?.value || '';
+  renderSeoGenerator();
+  if ($('seo-topic')) $('seo-topic').value = topic;
+}
+
+function removeSeoKw(id) {
+  selectedKeywords = selectedKeywords.filter(k => k !== id);
+  renderSeoGenerator();
+  if ($('seo-topic')) $('seo-topic').value = sessionStorage.getItem('seo_topic') || '';
+}
+
+async function generateTitles() {
+  const topic = $('seo-topic').value.trim();
+  if (!topic) { showToast('请填写视频主题', 'error'); return; }
+  sessionStorage.setItem('seo_topic', topic);
+
+  const btn = $('gen-btn');
+  btn.disabled = true;
+  btn.textContent = '⏳ 生成中...';
+  $('gen-results').innerHTML = `<div class="empty-state" style="padding:60px;"><div class="empty-icon" style="font-size:36px;animation:pulse 1s infinite;">⏳</div><div class="empty-title" style="margin-top:12px;">AI 正在生成标题...</div><div class="empty-desc" style="margin-top:8px;">约需10-20秒</div></div>`;
+
+  try {
+    const selectedKwObjs = selectedKeywords.map(id => seoKeywords.find(k => k.id === id)).filter(Boolean);
+    const res = await api('POST', '/api/seo/generate', {
+      topic,
+      keywords: selectedKwObjs.map(k => k.keyword)
+    });
+
+    if (res.error) {
+      $('gen-results').innerHTML = `<div class="empty-state"><div class="empty-icon">❌</div><div class="empty-title">生成失败</div><div class="empty-desc">${res.error}</div></div>`;
+      btn.disabled = false; btn.textContent = '🚀 生成标题 & 描述';
+      return;
+    }
+
+    // 轮询结果
+    const taskId = res.task_id;
+    if (!taskId) {
+      // 直接返回结果（降级模式）
+      renderGenResults(res, topic);
+      btn.disabled = false; btn.textContent = '🚀 重新生成';
+      return;
+    }
+
+    // 轮询最多 30 秒
+    let attempts = 0;
+    const poll = async () => {
+      attempts++;
+      const pollRes = await api('GET', `/api/seo/generate/${taskId}`);
+      if (pollRes.status === 'done') {
+        renderGenResults(pollRes.result, topic);
+        btn.disabled = false;
+        btn.textContent = '🚀 重新生成';
+        return;
+      }
+      if (pollRes.status === 'error') {
+        $('gen-results').innerHTML = `<div class="empty-state"><div class="empty-icon">❌</div><div class="empty-title">生成出错</div><div class="empty-desc">${pollRes.error}</div></div>`;
+        btn.disabled = false; btn.textContent = '🚀 生成标题 & 描述';
+        return;
+      }
+      if (attempts > 30) {
+        $('gen-results').innerHTML = `<div class="empty-state"><div class="empty-icon">⏰</div><div class="empty-title">生成超时</div><div class="empty-desc">请稍后重试</div></div>`;
+        btn.disabled = false; btn.textContent = '🚀 生成标题 & 描述';
+        return;
+      }
+      setTimeout(poll, 1000);
+    };
+    setTimeout(poll, 2000);
+
+  } catch(e) {
+    $('gen-results').innerHTML = `<div class="empty-state"><div class="empty-icon">❌</div><div class="empty-title">出错</div><div class="empty-desc">${e.message}</div></div>`;
+    btn.disabled = false;
+    btn.textContent = '🚀 生成标题 & 描述';
+  }
+}
+
+function renderGenResults(res, topic) {
+  const titles = res.titles || [];
+  const descriptions = res.descriptions || [];
+  $('gen-results').innerHTML = titles.map((t, i) => `
+    <div style="background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:18px;margin-bottom:14px;">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
+        <span style="font-size:18px;">${t.emoji || '📌'}</span>
+        <div style="font-size:13px;font-weight:600;color:var(--accent2);">选项 ${i+1}</div>
+      </div>
+      <div style="font-size:15px;font-weight:600;margin-bottom:8px;line-height:1.5;">${esc(t.text)}</div>
+      <div style="font-size:13px;color:var(--text2);line-height:1.6;margin-bottom:14px;padding:10px 12px;background:var(--surface2);border-radius:8px;">
+        ${esc(descriptions[i]?.text || '')}
+      </div>
+      <button class="btn btn-success btn-sm" onclick="adoptTitle(${i})">✅ 采用此标题</button>
+    </div>
+  `).join('');
+  window._lastGen = { titles, descriptions, topic };
+}
+
+async function adoptTitle(idx) {
+  const gen = window._lastGen;
+  if (!gen) return;
+  const title = gen.titles[idx]?.text;
+  const description = gen.descriptions[idx]?.text;
+  if (!title) return;
+
+  // 提取选中的关键词名称
+  const kwNames = selectedKeywords.map(id => seoKeywords.find(k => k.id === id)).filter(Boolean).map(k => k.keyword).join(',');
+
+  // 保存上传记录
+  try {
+    await api('POST', '/api/uploads', {
+      title,
+      description,
+      keywords_used: kwNames,
+      video_topic: gen.topic,
+      video_url: '',
+      upload_date: new Date().toISOString().slice(0, 10),
+      created_by: currentRole
+    });
+
+    // 更新关键词使用次数
+    if (selectedKeywords.length > 0) {
+      await api('POST', '/api/seo/keywords/increment', { keyword_ids: selectedKeywords });
+    }
+
+    showToast('已保存到上传记录，关键词库已更新！', 'success');
+    // 重置
+    selectedKeywords = [];
+    sessionStorage.removeItem('seo_topic');
+    seoTab = 'history';
+    loadSeoData();
+  } catch(e) {
+    showToast('保存失败: ' + e.message, 'error');
+  }
+}
+
+// ── SEO Keywords Manager ─────────────────────────────────
+let kwSearchQuery = '';
+let kwCategoryFilter = '';
+
+function renderSeoKeywords(keywords) {
+  let filtered = keywords;
+  if (kwSearchQuery) {
+    const q = kwSearchQuery.toLowerCase();
+    filtered = filtered.filter(k => k.keyword.toLowerCase().includes(q));
+  }
+  if (kwCategoryFilter) {
+    filtered = filtered.filter(k => k.category === kwCategoryFilter);
+  }
+
+  $('seo-content').innerHTML = `
+    <div class="search-bar" style="margin-bottom:16px;">
+      <div class="search-input-wrap" style="max-width:320px;">
+        <input class="form-input" id="kw-search" placeholder="搜索关键词..." value="${esc(kwSearchQuery)}" oninput="kwSearch(this.value)">
+      </div>
+      <select class="form-select" id="kw-cat-filter" style="width:160px;font-size:13px;padding:10px 14px;" onchange="kwFilterCat(this.value)">
+        <option value="">全部分类</option>
+        ${seoCategories.map(c => `<option value="${esc(c)}" ${kwCategoryFilter===c?'selected':''}>${esc(c)}</option>`).join('')}
+      </select>
+      <div style="margin-left:auto;display:flex;gap:8px;">
+        <button class="btn btn-secondary btn-sm" onclick="openBatchImport()">📥 批量导入</button>
+        <button class="btn btn-primary btn-sm" onclick="openAddKeyword()">➕ 添加关键词</button>
+      </div>
+    </div>
+
+    <div class="stats-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:20px;">
+      <div class="stat-card">
+        <div class="stat-icon">🏷️</div>
+        <div class="stat-value">${keywords.length}</div>
+        <div class="stat-label">关键词总数</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">🔥</div>
+        <div class="stat-value">${seoTotalUsage}</div>
+        <div class="stat-label">累计使用次数</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">📁</div>
+        <div class="stat-value">${seoCategories.length}</div>
+        <div class="stat-label">分类数</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>关键词</th><th>分类</th><th>使用次数</th><th>最近使用</th><th>创建时间</th><th>操作</th></tr></thead>
+          <tbody>
+            ${filtered.length > 0 ? filtered.map(k => `
+              <tr>
+                <td><strong>#${esc(k.keyword)}</strong></td>
+                <td>${k.category ? `<span class="tag-chip">${esc(k.category)}</span>` : '-'}</td>
+                <td><span style="color:${k.usage_count>5?'var(--success)':k.usage_count>0?'var(--warning)':'var(--text3)'}">${k.usage_count}</span></td>
+                <td>${k.last_used_at ? timeAgo(k.last_used_at) : '-'}</td>
+                <td>${k.created_at?.slice(0,10)||''}</td>
+                <td>
+                  <button class="btn btn-sm btn-danger" onclick="confirmDelKeyword(${k.id},'${esc(k.keyword)}')">删除</button>
+                </td>
+              </tr>`).join('') : `
+              <tr><td colspan="6" style="text-align:center;color:var(--text3);padding:40px;">暂无关键词，添加一些开始积累</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function kwSearch(val) {
+  kwSearchQuery = val;
+  renderSeoKeywords(seoKeywords);
+}
+
+function kwFilterCat(val) {
+  kwCategoryFilter = val;
+  renderSeoKeywords(seoKeywords);
+}
+
+function openAddKeyword(kw) {
+  const isEdit = !!kw;
+  const m = document.createElement('div');
+  m.className = 'modal-overlay';
+  m.innerHTML = `
+    <div class="modal">
+      <div class="modal-header">
+        <div class="modal-title">${isEdit?'✏️ 编辑关键词':'➕ 添加关键词'}</div>
+        <div class="modal-close" onclick="this.closest('.modal-overlay').remove()">×</div>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label class="form-label">关键词 *</label>
+          <input class="form-input" id="kw-text" value="${esc(kw?.keyword||'')}" placeholder="如：5minutes, portable charger, budget tech">
+        </div>
+        <div class="form-group" style="margin-top:14px;">
+          <label class="form-label">分类</label>
+          <input class="form-input" id="kw-cat" value="${esc(kw?.category||'')}" placeholder="如：测评 / 教程 / 开箱 / 便携">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="this.closest('.modal-overlay').remove()">取消</button>
+        <button class="btn btn-primary" onclick="submitKeyword(${kw?.id||'null'})">${isEdit?'保存':'添加'}</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(m);
+}
+
+async function submitKeyword(editId) {
+  const keyword = $('kw-text').value.trim();
+  const category = $('kw-cat').value.trim();
+  if (!keyword) { showToast('关键词不能为空', 'error'); return; }
+  try {
+    if (editId) {
+      await api('PUT', `/api/seo/keywords/${editId}`, { keyword, category });
+    } else {
+      await api('POST', '/api/seo/keywords', { keyword, category });
+    }
+    document.querySelector('.modal-overlay')?.remove();
+    showToast('保存成功', 'success');
+    loadSeoData();
+  } catch(e) { showToast(e.message, 'error'); }
+}
+
+async function confirmDelKeyword(id, keyword) {
+  if (!confirm(`确定删除关键词 "#${keyword}" 吗？`)) return;
+  try {
+    await api('DELETE', `/api/seo/keywords/${id}`);
+    showToast('已删除', 'success');
+    loadSeoData();
+  } catch(e) { showToast(e.message, 'error'); }
+}
+
+function openBatchImport() {
+  const m = document.createElement('div');
+  m.className = 'modal-overlay';
+  m.innerHTML = `
+    <div class="modal">
+      <div class="modal-header">
+        <div class="modal-title">📥 批量导入关键词</div>
+        <div class="modal-close" onclick="this.closest('.modal-overlay').remove()">×</div>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label class="form-label">分类（可选）</label>
+          <input class="form-input" id="batch-cat" placeholder="如：便携电源 / 测评">
+        </div>
+        <div class="form-group" style="margin-top:14px;">
+          <label class="form-label">关键词列表（每行一个）</label>
+          <textarea class="form-textarea" id="batch-text" rows="10" placeholder="portable charger&#10;budget tech&#10;5 minutes&#10;usb-c&#10;travel gadget"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="this.closest('.modal-overlay').remove()">取消</button>
+        <button class="btn btn-primary" onclick="submitBatchImport()">导入</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(m);
+}
+
+async function submitBatchImport() {
+  const text = $('batch-text').value;
+  const category = $('batch-cat').value.trim();
+  if (!text.trim()) { showToast('请输入关键词', 'error'); return; }
+  try {
+    const res = await api('POST', '/api/seo/keywords/batch', { text, category });
+    document.querySelector('.modal-overlay')?.remove();
+    showToast(`成功导入 ${res.added} 个，${res.skipped} 个重复跳过`, 'success');
+    loadSeoData();
+  } catch(e) { showToast(e.message, 'error'); }
+}
+
+// ── SEO History ─────────────────────────────────────────
+function renderSeoHistory(uploads) {
+  if (uploads.length === 0) {
+    $('seo-content').innerHTML = `<div class="card"><div class="empty-state"><div class="empty-icon">📋</div><div class="empty-title">暂无上传记录</div><div class="empty-desc">采用生成的标题后会自动记录在这里</div></div></div>`;
+    return;
+  }
+
+  $('seo-content').innerHTML = `
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>标题</th><th>关键词</th><th>视频主题</th><th>上传日期</th><th>操作</th></tr></thead>
+          <tbody>
+            ${uploads.map(u => `
+              <tr>
+                <td style="max-width:300px;"><div style="font-weight:600;font-size:14px;">${esc(u.title||'')}</div></td>
+                <td>${(u.keywords_used||'').split(',').filter(Boolean).map(k=>`<span class="tag-chip">#${esc(k.trim())}</span>`).join('') || '-'}</td>
+                <td style="max-width:200px;color:var(--text2);font-size:13px;">${esc((u.video_topic||'').substring(0,50))}${u.video_topic?.length>50?'...':''}</td>
+                <td>${u.upload_date||''}</td>
+                <td><button class="btn btn-sm btn-danger" onclick="delUpload('${u.id}')">删除</button></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+async function delUpload(uid) {
+  if (!confirm('确定删除此记录？')) return;
+  try {
+    await api('DELETE', `/api/uploads/${uid}`);
+    showToast('已删除', 'success');
+    loadSeoData();
+  } catch(e) { showToast(e.message, 'error'); }
+}
+
+// ── Blog SEO ─────────────────────────────────────────────
+let blogPosts = [];
+let blogTab = 'generator'; // generator | history
+
+async function loadBlogData() {
+  try {
+    blogPosts = await api('GET', '/api/blog');
+    renderBlogTab();
+  } catch(e) {
+    $('main-content').innerHTML = `<div class="card"><div class="card-body"><div style="color:var(--error)">加载博客数据失败: ${e.message}</div></div></div>`;
+  }
+}
+
+function renderBlogTab() {
+  const subTabs = [
+    { id:'generator', label:'✨ 生成博客' },
+    { id:'history', label:`📋 博客记录 (${blogPosts.length})` },
+  ];
+  $('main-content').innerHTML = `
+    <div style="display:flex;gap:8px;margin-bottom:24px;" id="blog-sub-tabs">
+      ${subTabs.map(t => `<div class="nav-item ${blogTab===t.id?'active':''}" onclick="switchBlogTab('${t.id}')">${t.label}</div>`).join('')}
+    </div>
+    <div id="blog-content"></div>
+  `;
+  switch (blogTab) {
+    case 'generator': renderBlogGenerator(); break;
+    case 'history': renderBlogHistory(); break;
+  }
+}
+
+function switchBlogTab(tab) {
+  blogTab = tab;
+  loadBlogData();
+}
+
+// ── Blog Generator ───────────────────────────────────────
+let blogSelectedKw = [];
+
+function renderBlogGenerator() {
+  const selectedTags = blogSelectedKw.map(kid => {
+    const kw = seoKeywords.find(x => x.id === kid);
+    if (!kw) return '';
+    return `<span class="tag-chip" style="background:rgba(59,130,246,0.15);border-color:var(--accent);color:var(--accent)">
+      #${esc(kw.keyword)} <span style="cursor:pointer;margin-left:4px;" onclick="removeBlogKw(${kid})">×</span>
+    </span>`;
+  }).join('');
+
+  $('blog-content').innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;">
+      <div>
+        <div class="card">
+          <div class="card-header"><div class="card-title">📝 博客主题 / 大纲</div></div>
+          <div class="card-body">
+            <div class="form-group">
+              <label class="form-label">博客主题（用英文描述或中英文混合）</label>
+              <textarea class="form-textarea" id="blog-topic" rows="5" placeholder="例：The Complete Guide to Choosing the Best Portable Monitor in 2025. Cover resolution, connectivity, size, and budget options..." style="min-height:120px;"></textarea>
+            </div>
+            <div class="form-group" style="margin-top:16px;">
+              <label class="form-label">生成语言</label>
+              <div style="display:flex;gap:10px;margin-bottom:10px;">
+                <label class="checkbox-label">
+                  <input type="radio" name="blog-lang" value="both" checked onchange="blogLangChanged()">
+                  🌍 中英双语
+                </label>
+                <label class="checkbox-label">
+                  <input type="radio" name="blog-lang" value="en" onchange="blogLangChanged()">
+                  🇺🇸 英文
+                </label>
+                <label class="checkbox-label">
+                  <input type="radio" name="blog-lang" value="zh" onchange="blogLangChanged()">
+                  🇨🇳 中文
+                </label>
+              </div>
+            </div>
+            <div class="form-group" style="margin-top:16px;">
+              <label class="form-label">选择本篇涉及的关键词（从词库选取）</label>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;min-height:36px;padding:8px;background:var(--bg);border:1px solid var(--border);border-radius:8px;margin-bottom:10px;">
+                ${selectedTags || '<span style="color:var(--text3);font-size:13px;">点击下方标签选择</span>'}
+              </div>
+              <div id="blog-kw-suggestions" style="display:flex;flex-wrap:wrap;gap:6px;">
+                ${seoKeywords.slice(0,25).map(k => `
+                  <span class="tag-chip ${blogSelectedKw.includes(k.id)?'selected':''}" onclick="toggleBlogKw(${k.id},'${esc(k.keyword)}')"
+                    style="${blogSelectedKw.includes(k.id)?'background:rgba(59,130,246,0.15);border-color:var(--accent);color:var(--accent);':''}cursor:pointer">
+                    #${esc(k.keyword)} <span style="font-size:11px;color:var(--text3)">${k.usage_count}</span>
+                  </span>`).join('')}
+              </div>
+            </div>
+            <div style="margin-top:16px;">
+              <button class="btn btn-primary" id="blog-gen-btn" onclick="generateBlog()" style="width:100%;">
+                🚀 生成博客内容
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <div class="card-header"><div class="card-title">✨ 生成结果</div></div>
+          <div class="card-body" id="blog-gen-results">
+            <div class="empty-state" style="padding:40px;">
+              <div class="empty-icon">🤖</div>
+              <div class="empty-title">点击生成按钮开始</div>
+              <div class="empty-desc">填写博客主题，勾选关键词，等待AI生成中英双语内容</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function blogLangChanged() {}
+
+function toggleBlogKw(id, keyword) {
+  if (blogSelectedKw.includes(id)) {
+    blogSelectedKw = blogSelectedKw.filter(k => k !== id);
+  } else {
+    blogSelectedKw.push(id);
+  }
+  const topic = $('blog-topic')?.value || '';
+  renderBlogGenerator();
+  if ($('blog-topic')) $('blog-topic').value = topic;
+}
+
+function removeBlogKw(id) {
+  blogSelectedKw = blogSelectedKw.filter(k => k !== id);
+  renderBlogGenerator();
+}
+
+async function generateBlog() {
+  const topic = $('blog-topic').value.trim();
+  if (!topic) { showToast('请填写博客主题', 'error'); return; }
+
+  const lang = document.querySelector('input[name="blog-lang"]:checked')?.value || 'both';
+  const btn = $('blog-gen-btn');
+  btn.disabled = true;
+  btn.textContent = '⏳ 生成中...';
+  $('blog-gen-results').innerHTML = `<div class="empty-state" style="padding:60px;"><div class="empty-icon" style="font-size:36px;animation:pulse 1s infinite;">⏳</div><div class="empty-title" style="margin-top:12px;">AI 正在生成博客内容...</div><div class="empty-desc" style="margin-top:8px;">约需15-30秒</div></div>`;
+
+  try {
+    const selectedKwObjs = blogSelectedKw.map(id => seoKeywords.find(k => k.id === id)).filter(Boolean);
+    const res = await api('POST', '/api/blog/generate', {
+      topic,
+      keywords: selectedKwObjs.map(k => k.keyword),
+      lang
+    });
+
+    if (res.error) {
+      $('blog-gen-results').innerHTML = `<div class="empty-state"><div class="empty-icon">❌</div><div class="empty-title">生成失败</div><div class="empty-desc">${res.error}</div></div>`;
+      btn.disabled = false; btn.textContent = '🚀 生成博客内容';
+      return;
+    }
+
+    renderBlogResults(res, topic);
+    btn.disabled = false;
+    btn.textContent = '🚀 重新生成';
+
+  } catch(e) {
+    $('blog-gen-results').innerHTML = `<div class="empty-state"><div class="empty-icon">❌</div><div class="empty-title">出错</div><div class="empty-desc">${e.message}</div></div>`;
+    btn.disabled = false;
+    btn.textContent = '🚀 生成博客内容';
+  }
+}
+
+function renderBlogResults(res, topic) {
+  const lang = document.querySelector('input[name="blog-lang"]:checked')?.value || 'both';
+  const isBilingual = lang === 'both';
+
+  let html = '';
+
+  if (isBilingual && res.en && res.zh) {
+    // 双语模式
+    html += `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px;">
+      <div style="background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:16px;">
+        <div style="font-size:12px;font-weight:700;color:var(--accent2);margin-bottom:10px;">🇺🇸 English</div>
+        ${renderBlogLangSection(res.en, 'en')}
+      </div>
+      <div style="background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:16px;">
+        <div style="font-size:12px;font-weight:700;color:var(--warning);margin-bottom:10px;">🇨🇳 中文</div>
+        ${renderBlogLangSection(res.zh, 'zh')}
+      </div>
+    </div>`;
+  } else {
+    const data = res.en || res.zh || res;
+    html += renderBlogLangSection(data, lang);
+  }
+
+  html += `<div style="margin-top:16px;display:flex;gap:8px;">
+    <button class="btn btn-success" onclick="adoptBlog('${lang}')">✅ 保存到记录</button>
+  </div>`;
+
+  $('blog-gen-results').innerHTML = html;
+  window._lastBlog = { res, topic };
+}
+
+function renderBlogLangSection(data, lang) {
+  const wc = data.word_count || (data.content || '').split(/\s+/).length;
+  return `
+    <div style="margin-bottom:12px;">
+      <div style="font-size:11px;color:var(--text3);margin-bottom:4px;">标题</div>
+      <div style="font-size:15px;font-weight:700;line-height:1.4;">${esc(data.title || '')}</div>
+    </div>
+    <div style="margin-bottom:12px;">
+      <div style="font-size:11px;color:var(--text3);margin-bottom:4px;">Meta描述</div>
+      <div style="font-size:13px;color:var(--text2);line-height:1.5;padding:8px 10px;background:var(--bg);border-radius:6px;">${esc(data.meta_desc || '')}</div>
+    </div>
+    <div style="margin-bottom:12px;">
+      <div style="font-size:11px;color:var(--text3);margin-bottom:4px;">正文（${wc}字/wc）</div>
+      <div style="font-size:13px;color:var(--text2);line-height:1.7;padding:10px;background:var(--bg);border-radius:6px;max-height:300px;overflow-y:auto;white-space:pre-wrap;word-break:break-word;">${esc(data.content || '')}</div>
+    </div>
+  `;
+}
+
+async function adoptBlog(lang) {
+  const gen = window._lastBlog;
+  if (!gen) return;
+
+  const kwNames = blogSelectedKw.map(id => seoKeywords.find(k => k.id === id)).filter(Boolean).map(k => k.keyword).join(',');
+  const res = gen.res;
+
+  let title_en = '', title_zh = '', content_en = '', content_zh = '';
+  let meta_en = '', meta_zh = '';
+  let wc_en = 0, wc_zh = 0;
+
+  if (lang === 'both') {
+    title_en = res.en?.title || '';
+    title_zh = res.zh?.title || '';
+    content_en = res.en?.content || '';
+    content_zh = res.zh?.content || '';
+    meta_en = res.en?.meta_desc || '';
+    meta_zh = res.zh?.meta_desc || '';
+    wc_en = res.en?.word_count || 0;
+    wc_zh = res.zh?.word_count || 0;
+  } else if (lang === 'en') {
+    title_en = res.title || '';
+    content_en = res.content || '';
+    meta_en = res.meta_desc || '';
+    wc_en = res.word_count || 0;
+  } else {
+    title_zh = res.title || '';
+    content_zh = res.content || '';
+    meta_zh = res.meta_desc || '';
+    wc_zh = res.word_count || 0;
+  }
+
+  try {
+    await api('POST', '/api/blog', {
+      title_en, title_zh,
+      content_en, content_zh,
+      meta_desc_en: meta_en,
+      meta_desc_zh: meta_zh,
+      keywords_used: kwNames,
+      blog_topic: gen.topic,
+      blog_url: '',
+      publish_date: new Date().toISOString().slice(0, 10),
+      word_count: wc_en || wc_zh,
+      created_by: currentRole
+    });
+
+    if (blogSelectedKw.length > 0) {
+      await api('POST', '/api/seo/keywords/increment', { keyword_ids: blogSelectedKw });
+    }
+
+    showToast('博客已保存，关键词库已更新！', 'success');
+    blogSelectedKw = [];
+    blogTab = 'history';
+    loadBlogData();
+  } catch(e) {
+    showToast('保存失败: ' + e.message, 'error');
+  }
+}
+
+// ── Blog History ─────────────────────────────────────────
+function renderBlogHistory() {
+  if (blogPosts.length === 0) {
+    $('blog-content').innerHTML = `<div class="card"><div class="empty-state"><div class="empty-icon">📝</div><div class="empty-title">暂无博客记录</div><div class="empty-desc">采用生成的博客内容后会自动记录在这里</div></div></div>`;
+    return;
+  }
+
+  $('blog-content').innerHTML = `
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th>标题（英）</th>
+            <th>标题（中）</th>
+            <th>关键词</th>
+            <th>字数</th>
+            <th>日期</th>
+            <th>操作</th>
+          </tr></thead>
+          <tbody>
+            ${blogPosts.map(p => `
+              <tr>
+                <td style="max-width:220px;"><div style="font-weight:600;font-size:13px;">${esc(p.title_en||'-')}</div></td>
+                <td style="max-width:180px;"><div style="font-size:13px;">${esc(p.title_zh||'-')}</div></td>
+                <td>${(p.keywords_used||'').split(',').filter(Boolean).map(k=>`<span class="tag-chip">#${esc(k.trim())}</span>`).join('') || '-'}</td>
+                <td>${p.word_count||0}</td>
+                <td>${p.publish_date||''}</td>
+                <td>
+                  <button class="btn btn-sm btn-secondary" onclick="viewBlog('${p.id}')">查看</button>
+                  <button class="btn btn-sm btn-danger" onclick="delBlog('${p.id}')">删除</button>
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+async function viewBlog(bid) {
+  const post = await api('GET', `/api/blog/${bid}`);
+  const m = document.createElement('div');
+  m.className = 'modal-overlay';
+  m.innerHTML = `
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div class="modal-title">📝 博客详情</div>
+        <div class="modal-close" onclick="this.closest('.modal-overlay').remove()">×</div>
+      </div>
+      <div class="modal-body" style="max-height:70vh;overflow-y:auto;">
+        ${post.title_en ? `
+        <div style="margin-bottom:20px;">
+          <div style="font-size:11px;color:var(--accent2);font-weight:700;margin-bottom:6px;">🇺🇸 English</div>
+          <div style="margin-bottom:10px;">
+            <div style="font-size:11px;color:var(--text3);margin-bottom:4px;">标题</div>
+            <div style="font-size:16px;font-weight:700;">${esc(post.title_en)}</div>
+          </div>
+          <div style="margin-bottom:10px;">
+            <div style="font-size:11px;color:var(--text3);margin-bottom:4px;">Meta描述</div>
+            <div style="font-size:13px;color:var(--text2);padding:8px 10px;background:var(--bg);border-radius:6px;">${esc(post.meta_desc_en||'')}</div>
+          </div>
+          <div>
+            <div style="font-size:11px;color:var(--text3);margin-bottom:4px;">正文（${post.word_count||0}字）</div>
+            <div style="font-size:13px;color:var(--text2);line-height:1.8;padding:12px;background:var(--bg);border-radius:8px;white-space:pre-wrap;">${esc(post.content_en||'')}</div>
+          </div>
+        </div>` : ''}
+        ${post.title_zh ? `
+        <div style="border-top:1px solid var(--border);padding-top:20px;margin-top:10px;">
+          <div style="font-size:11px;color:var(--warning);font-weight:700;margin-bottom:6px;">🇨🇳 中文</div>
+          <div style="margin-bottom:10px;">
+            <div style="font-size:11px;color:var(--text3);margin-bottom:4px;">标题</div>
+            <div style="font-size:16px;font-weight:700;">${esc(post.title_zh)}</div>
+          </div>
+          <div style="margin-bottom:10px;">
+            <div style="font-size:11px;color:var(--text3);margin-bottom:4px;">Meta描述</div>
+            <div style="font-size:13px;color:var(--text2);padding:8px 10px;background:var(--bg);border-radius:6px;">${esc(post.meta_desc_zh||'')}</div>
+          </div>
+          <div>
+            <div style="font-size:11px;color:var(--text3);margin-bottom:4px;">正文</div>
+            <div style="font-size:13px;color:var(--text2);line-height:1.8;padding:12px;background:var(--bg);border-radius:8px;white-space:pre-wrap;">${esc(post.content_zh||'')}</div>
+          </div>
+        </div>` : ''}
+      </div>
+    </div>
+  `;
+  document.body.appendChild(m);
+}
+
+async function delBlog(bid) {
+  if (!confirm('确定删除此博客记录？')) return;
+  try {
+    await api('DELETE', `/api/blog/${bid}`);
+    showToast('已删除', 'success');
+    loadBlogData();
   } catch(e) { showToast(e.message, 'error'); }
 }
 
