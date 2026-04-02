@@ -1,0 +1,1131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KOL进度监控</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+:root {
+  --bg: #070b14;
+  --surface: #0d1526;
+  --surface2: #111d35;
+  --surface3: #162040;
+  --border: #1e2d50;
+  --border2: #2a3f6e;
+  --accent: #3b82f6;
+  --accent2: #06b6d4;
+  --success: #10b981;
+  --warning: #f59e0b;
+  --error: #ef4444;
+  --purple: #8b5cf6;
+  --text: #e2e8f0;
+  --text2: #94a3b8;
+  --text3: #475569;
+  --gradient: linear-gradient(135deg, #3b82f6, #06b6d4);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: 'DM Sans', -apple-system, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  line-height: 1.6;
+}
+.container { max-width: 1400px; margin: 0 auto; padding: 24px; }
+
+/* Header */
+header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 16px 24px; background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; z-index: 100;
+  backdrop-filter: blur(12px);
+}
+.header-logo {
+  display: flex; align-items: center; gap: 12px;
+}
+.logo-icon {
+  width: 36px; height: 36px;
+  background: var(--gradient);
+  border-radius: 10px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 18px;
+}
+.logo-text { font-size: 18px; font-weight: 700; }
+.logo-text span { color: var(--text2); font-weight: 400; font-size: 14px; margin-left: 8px; }
+.header-actions { display: flex; align-items: center; gap: 12px; }
+.status-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 8px var(--success);
+  animation: pulse 2s infinite;
+}
+@keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.5; } }
+.status-dot.inactive { background: var(--text3); box-shadow: none; animation: none; }
+
+/* Nav tabs */
+nav {
+  display: flex; gap: 4px; padding: 12px 24px;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.nav-item {
+  padding: 10px 18px; font-size: 14px; font-weight: 500; color: var(--text2);
+  cursor: pointer; border-radius: 8px; transition: all 0.2s;
+  border: 1px solid transparent;
+}
+.nav-item:hover { color: var(--text); background: var(--surface2); }
+.nav-item.active {
+  color: var(--accent);
+  background: rgba(59,130,246,0.1);
+  border-color: rgba(59,130,246,0.3);
+}
+
+/* Cards */
+.card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; overflow: hidden;
+}
+.card-header {
+  padding: 20px 24px; border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+}
+.card-title { font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.card-body { padding: 24px; }
+
+/* Stats */
+.stats-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 14px; margin-bottom: 24px;
+}
+.stat-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 20px;
+  transition: all 0.2s; cursor: default;
+}
+.stat-card:hover { border-color: var(--border2); transform: translateY(-1px); }
+.stat-value { font-size: 28px; font-weight: 700; }
+.stat-label { font-size: 12px; color: var(--text2); margin-top: 4px; text-transform: uppercase; letter-spacing: 0.5px; }
+.stat-icon { font-size: 20px; margin-bottom: 8px; }
+
+/* Status badges */
+.status-dot-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 500;
+}
+.s-dai { background: rgba(245,158,11,0.12); color: #fbbf24; }
+.s-yifa { background: rgba(59,130,246,0.12); color: #60a5fa; }
+.s-yishou { background: rgba(139,92,246,0.12); color: #a78bfa; }
+.s-yuji { background: rgba(6,182,212,0.12); color: #22d3ee; }
+.s-yishang { background: rgba(16,185,129,0.12); color: #34d399; }
+.s-yiwan { background: rgba(34,197,94,0.12); color: #4ade80; }
+.s-shilian { background: rgba(239,68,68,0.12); color: #f87171; }
+
+/* Buttons */
+.btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 10px 20px; border-radius: 8px; font-size: 14px; font-weight: 500;
+  cursor: pointer; border: none; transition: all 0.2s;
+  font-family: 'DM Sans', sans-serif;
+}
+.btn-primary { background: var(--accent); color: white; }
+.btn-primary:hover { background: #2563eb; }
+.btn-success { background: var(--success); color: white; }
+.btn-success:hover { background: #059669; }
+.btn-danger { background: var(--error); color: white; }
+.btn-danger:hover { background: #dc2626; }
+.btn-secondary { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
+.btn-secondary:hover { background: var(--surface3); border-color: var(--border2); }
+.btn-sm { padding: 6px 14px; font-size: 13px; }
+.btn-icon { padding: 8px; }
+
+/* Forms */
+.form-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
+.form-group { display: flex; flex-direction: column; gap: 6px; }
+.form-label { font-size: 13px; font-weight: 500; color: var(--text2); }
+.form-input, .form-select, .form-textarea {
+  padding: 12px 16px; background: var(--bg);
+  border: 1px solid var(--border); border-radius: 8px;
+  color: var(--text); font-size: 14px; font-family: 'DM Sans', sans-serif;
+  transition: border-color 0.2s;
+}
+.form-input:focus, .form-select:focus, .form-textarea:focus {
+  outline: none; border-color: var(--accent);
+}
+.form-textarea { min-height: 100px; resize: vertical; }
+input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
+.checkbox-label { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text2); cursor: pointer; }
+
+/* Table */
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+th, td { padding: 13px 16px; text-align: left; font-size: 14px; }
+th {
+  background: var(--surface2); font-weight: 500; color: var(--text2);
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;
+}
+td { border-bottom: 1px solid var(--border); vertical-align: middle; }
+tr:hover td { background: rgba(59,130,246,0.04); }
+tr { cursor: pointer; transition: background 0.15s; }
+tr:hover td { background: rgba(59,130,246,0.06); }
+td a { color: var(--accent2); text-decoration: none; }
+td a:hover { text-decoration: underline; }
+code { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--accent2); }
+
+/* Search bar */
+.search-bar {
+  display: flex; gap: 10px; margin-bottom: 20px; flex-wrap: wrap;
+}
+.search-input-wrap { position: relative; flex: 1; min-width: 240px; }
+.search-input-wrap input { padding-left: 40px; }
+.search-input-wrap::before {
+  content: '🔍'; position: absolute; left: 14px; top: 50%; transform: translateY(-50%);
+  font-size: 14px;
+}
+
+/* Filter pills */
+.filter-pills { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.filter-pill {
+  padding: 6px 14px; border-radius: 20px; font-size: 12px; font-weight: 500;
+  cursor: pointer; border: 1px solid var(--border); color: var(--text2);
+  background: transparent; transition: all 0.2s;
+}
+.filter-pill:hover { border-color: var(--accent); color: var(--accent); }
+.filter-pill.active { background: rgba(59,130,246,0.15); border-color: var(--accent); color: var(--accent); }
+
+/* Modal */
+.modal-overlay {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.75);
+  display: flex; align-items: center; justify-content: center;
+  z-index: 200; padding: 24px;
+}
+.modal {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 16px; width: 100%; max-width: 700px; max-height: 90vh;
+  overflow: hidden; display: flex; flex-direction: column;
+}
+.modal-lg { max-width: 900px; }
+.modal-header {
+  padding: 20px 28px; border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between;
+  background: var(--surface2);
+}
+.modal-title { font-size: 18px; font-weight: 700; }
+.modal-close {
+  width: 32px; height: 32px; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; color: var(--text2); font-size: 20px;
+  transition: all 0.2s;
+}
+.modal-close:hover { background: var(--surface3); color: var(--text); }
+.modal-body { padding: 28px; overflow-y: auto; flex: 1; }
+.modal-footer {
+  padding: 20px 28px; border-top: 1px solid var(--border);
+  display: flex; justify-content: flex-end; gap: 12px;
+}
+
+/* KOL Detail */
+.detail-header {
+  display: flex; align-items: flex-start; gap: 20px; margin-bottom: 28px;
+}
+.detail-avatar {
+  width: 64px; height: 64px; border-radius: 16px;
+  background: var(--gradient);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 28px; flex-shrink: 0;
+}
+.detail-info { flex: 1; }
+.detail-name { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+.detail-meta { font-size: 13px; color: var(--text2); display: flex; gap: 16px; flex-wrap: wrap; }
+.detail-section { margin-bottom: 24px; }
+.detail-section-title {
+  font-size: 11px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.8px; color: var(--text3); margin-bottom: 14px;
+  padding-bottom: 8px; border-bottom: 1px solid var(--border);
+}
+.detail-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+.detail-item {}
+.detail-key { font-size: 12px; color: var(--text2); margin-bottom: 4px; }
+.detail-val { font-size: 14px; }
+
+/* Timeline */
+.timeline { position: relative; padding-left: 28px; }
+.timeline::before {
+  content: ''; position: absolute; left: 8px; top: 4px; bottom: 4px;
+  width: 2px; background: var(--border2);
+}
+.tl-item { position: relative; margin-bottom: 20px; }
+.tl-item::before {
+  content: ''; position: absolute; left: -24px; top: 5px;
+  width: 10px; height: 10px; border-radius: 50%;
+  background: var(--accent); border: 2px solid var(--surface);
+}
+.tl-time { font-size: 12px; color: var(--text3); font-family: 'JetBrains Mono', monospace; }
+.tl-content { font-size: 14px; margin-top: 2px; }
+.tl-status-change {
+  background: rgba(59,130,246,0.08); border: 1px solid rgba(59,130,246,0.2);
+  border-radius: 8px; padding: 10px 14px; margin-top: 6px;
+}
+.tl-from { color: var(--text3); text-decoration: line-through; }
+.tl-arrow { color: var(--accent); margin: 0 6px; }
+
+/* Email list in detail */
+.email-item {
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: 10px; padding: 14px; margin-bottom: 10px;
+}
+.email-subject { font-size: 14px; font-weight: 500; margin-bottom: 4px; }
+.email-meta { font-size: 12px; color: var(--text3); margin-bottom: 8px; }
+.email-body { font-size: 13px; color: var(--text2); line-height: 1.6;
+  max-height: 80px; overflow: hidden; position: relative; }
+.email-body::after {
+  content: ''; position: absolute; bottom: 0; left: 0; right: 0;
+  height: 30px; background: linear-gradient(transparent, var(--bg));
+}
+
+/* Settings */
+.setting-item {
+  display: flex; align-items: flex-start; gap: 16px;
+  padding: 20px 0; border-bottom: 1px solid var(--border);
+}
+.setting-item:last-child { border-bottom: none; }
+.setting-info { flex: 1; }
+.setting-title { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+.setting-desc { font-size: 13px; color: var(--text2); }
+.setting-control { flex-shrink: 0; }
+
+/* Toast */
+.toast-container {
+  position: fixed; top: 24px; right: 24px; z-index: 300;
+  display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+}
+.toast {
+  padding: 14px 20px; border-radius: 10px; font-size: 14px;
+  animation: toastIn 0.3s ease; pointer-events: all;
+  max-width: 360px; box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+}
+.toast-success { background: var(--success); color: white; }
+.toast-error { background: var(--error); color: white; }
+.toast-info { background: var(--accent); color: white; }
+@keyframes toastIn {
+  from { transform: translateX(120%); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+/* Empty state */
+.empty-state {
+  text-align: center; padding: 80px 24px; color: var(--text2);
+}
+.empty-icon { font-size: 56px; margin-bottom: 20px; }
+.empty-title { font-size: 20px; font-weight: 600; margin-bottom: 8px; color: var(--text); }
+.empty-desc { font-size: 14px; }
+
+/* Tag chips */
+.tag-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 10px; border-radius: 20px; font-size: 12px;
+  background: var(--surface2); border: 1px solid var(--border);
+  color: var(--text2); margin: 2px;
+}
+
+/* Country flag (emoji) */
+.country-flag { font-size: 16px; margin-right: 4px; }
+
+/* Alert banner */
+.alert-banner {
+  background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.25);
+  border-radius: 10px; padding: 14px 18px; margin-bottom: 20px;
+  display: flex; align-items: center; gap: 12px;
+  font-size: 14px; color: #fbbf24;
+}
+.alert-banner-icon { font-size: 18px; flex-shrink: 0; }
+
+/* Hidden */
+.hidden { display: none !important; }
+
+@media (max-width: 768px) {
+  .form-grid { grid-template-columns: 1fr; }
+  .detail-grid { grid-template-columns: 1fr; }
+  .stats-grid { grid-template-columns: repeat(2, 1fr); }
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script>
+const API = '';
+const STATUS_MAP = {
+  '待发货': { cls: 's-dai', dot: '🕐', color: '#fbbf24' },
+  '已发货': { cls: 's-yifa', dot: '📦', color: '#60a5fa' },
+  '已收货制作中': { cls: 's-yishou', dot: '🎬', color: '#a78bfa' },
+  '预计上线日期': { cls: 's-yuji', dot: '📅', color: '#22d3ee' },
+  '视频已上线': { cls: 's-yishang', dot: '🎉', color: '#34d399' },
+  '已完成': { cls: 's-yiwan', dot: '✅', color: '#4ade80' },
+  '失联/无回复': { cls: 's-shilian', dot: '⚠️', color: '#f87171' },
+};
+const STATUS_LIST = Object.keys(STATUS_MAP);
+
+let currentTab = 'dashboard';
+let kols = [];
+let stats = {};
+let config = {};
+let filters = {};
+let currentKol = null;
+let currentRole = '总览'; // 当前角色
+
+// 角色权限：总览和杨正清可以看到所有，其他人只能看自己提出的
+function canViewAll() {
+  return currentRole === '总览' || currentRole === '杨正清';
+}
+
+function switchRole(role) {
+  currentRole = role;
+  // 更新下拉框显示
+  const select = $('role-select');
+  if (select) select.value = role;
+  // 重新渲染
+  doRender();
+}
+
+// ── API ──────────────────────────────────────────────────
+async function api(method, path, body) {
+  const opts = { method, headers: {} };
+  if (body) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(API + path, opts);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+// ── Helpers ──────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+function s(key) { return STATUS_MAP[key] || { cls: '', dot: '', color: '#94a3b8' }; }
+function esc(s) { return String(s||'').replace(/`/g,'\\`').replace(/\$/g,'\\$'); }
+
+function showToast(msg, type='info') {
+  const c = $('toast-container') || Object.assign(document.createElement('div'),{id:'toast-container',className:'toast-container'});
+  if (!$('toast-container')) { c.className='toast-container'; document.body.appendChild(c); }
+  const t = Object.assign(document.createElement('div'),{className:`toast toast-${type}`,textContent:msg});
+  $('toast-container').appendChild(t);
+  setTimeout(()=>t.remove(), 3500);
+}
+
+function countryFlag(country) {
+  const flags = {'美国':'🇺🇸','英国':'🇬🇧','日本':'🇯🇵','韩国':'🇰🇷','德国':'🇩🇪','法国':'🇫🇷',
+    '巴西':'🇧🇷','印度':'🇮🇳','越南':'🇻🇳','泰国':'🇹🇭','印尼':'🇮🇩','加拿大':'🇨🇦',
+    '澳大利亚':'🇦🇺','俄罗斯':'🇷🇺','意大利':'🇮🇹','西班牙':'🇪🇸','墨西哥':'🇲🇽','荷兰':'🇳🇱'};
+  return flags[country] || (country ? '🌍' : '');
+}
+
+function timeAgo(dateStr) {
+  if (!dateStr) return '';
+  const d = new Date(dateStr);
+  const diff = (Date.now() - d.getTime()) / 1000;
+  if (diff < 60) return '刚刚';
+  if (diff < 3600) return Math.floor(diff/60) + '分钟前';
+  if (diff < 86400) return Math.floor(diff/3600) + '小时前';
+  if (diff < 604800) return Math.floor(diff/86400) + '天前';
+  return dateStr.slice(0,10);
+}
+
+// ── Render ──────────────────────────────────────────────
+function render() {
+  $('app').innerHTML = `
+    <header>
+      <div class="header-logo">
+        <div class="logo-icon">📺</div>
+        <div class="logo-text">KOL Monitor <span>进度监控系统</span></div>
+      </div>
+      <div class="header-actions">
+        <select class="form-select" id="role-select" style="width:130px;font-size:13px;padding:6px 12px;" onchange="switchRole(this.value)">
+          <option value="总览">👁️ 总览</option>
+          <option value="王嘉旋">王嘉旋</option>
+          <option value="邓舒娴">邓舒娴</option>
+          <option value="曾清华">曾清华</option>
+          <option value="杨正清">杨正清</option>
+        </select>
+        <div class="status-dot" id="monitorStatus"></div>
+        <button class="btn btn-primary btn-sm" onclick="switchTab('dashboard')">📊 概览</button>
+        <button class="btn btn-secondary btn-sm" onclick="openSettings()">⚙️ 设置</button>
+      </div>
+    </header>
+    <nav>${renderNav()}</nav>
+    <div class="container" id="main-content"></div>
+    <div class="toast-container" id="toast-container"></div>
+  `;
+  loadAndRender();
+}
+
+function renderNav() {
+  const tabs = [
+    { id:'dashboard', label:'📊 概览' },
+    { id:'kol-list', label:'📺 KOL列表' },
+    { id:'kanban', label:'📋 看板视图' },
+  ];
+  return tabs.map(t =>
+    `<div class="nav-item ${currentTab===t.id?'active':''}" onclick="switchTab('${t.id}')">${t.label}</div>`
+  ).join('');
+}
+
+async function loadAndRender() {
+  try {
+    [kols, stats, config] = await Promise.all([
+      api('GET','/api/kols'),
+      api('GET','/api/stats'),
+      api('GET','/api/config')
+    ]);
+    // 更新筛选下拉框
+    updateFilterSelects();
+  } catch(e) {
+    showToast('加载数据失败: '+e.message, 'error');
+  }
+  doRender();
+}
+
+function updateFilterSelects() {
+  // 从已有 KOL 数据动态获取筛选选项
+  const requesters = [...new Set(kols.map(k => k.requester).filter(Boolean))];
+  const brands = [...new Set(kols.map(k => k.product_brand).filter(Boolean))];
+  const models = [...new Set(kols.map(k => k.product_model).filter(Boolean))];
+
+  const reqSelect = $('filter-requester');
+  const brandSelect = $('filter-brand');
+  const modelSelect = $('filter-model');
+
+  if (reqSelect) {
+    const val = reqSelect.value;
+    reqSelect.innerHTML = '<option value="">所有提出人</option>' +
+      requesters.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
+    reqSelect.value = val;
+  }
+  if (brandSelect) {
+    const val = brandSelect.value;
+    brandSelect.innerHTML = '<option value="">所有品牌</option>' +
+      brands.map(b => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
+    brandSelect.value = val;
+  }
+  if (modelSelect) {
+    const val = modelSelect.value;
+    modelSelect.innerHTML = '<option value="">所有型号</option>' +
+      models.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+    modelSelect.value = val;
+  }
+}
+
+function applyFilters() {
+  renderKolTable();
+}
+
+function doRender() {
+  const el = $('main-content');
+  switch(currentTab) {
+    case 'dashboard': renderDashboard(el); break;
+    case 'kol-list': renderKolList(el); break;
+    case 'kanban': renderKanban(el); break;
+    default: renderDashboard(el);
+  }
+  updateMonitorStatus();
+}
+
+function updateMonitorStatus() {
+  const dot = $('monitorStatus');
+  if (dot) {
+    dot.className = 'status-dot';
+    dot.title = '系统运行中';
+  }
+}
+
+function switchTab(tab) {
+  currentTab = tab;
+  doRender();
+  // re-render nav
+  document.querySelector('nav').innerHTML = renderNav();
+}
+
+// ── Dashboard ─────────────────────────────────────────────
+function renderDashboard(el) {
+  const s2 = (n) => n === 1 ? '个' : '个';
+
+  // 角色权限过滤
+  let filteredKols = canViewAll() ? kols : kols.filter(k => k.requester === currentRole);
+  const byStatus = {};
+  STATUS_LIST.forEach(st => { byStatus[st] = filteredKols.filter(k => k.status === st).length; });
+  const byCountry = {};
+  filteredKols.forEach(k => { const c = k.country || '未填写'; byCountry[c] = (byCountry[c]||0)+1; });
+  const total = filteredKols.length;
+
+  const recentKols = filteredKols.slice(0, 5);
+  const alertKols = filteredKols.filter(k => ['失联/无回复','已发货'].includes(k.status));
+  const daiKols = filteredKols.filter(k => k.status === '待发货');
+
+  el.innerHTML = `
+    <div style="margin-bottom:20px;">
+      ${alertKols.length > 0 ? `
+      <div class="alert-banner">
+        <span class="alert-banner-icon">⚠️</span>
+        <div>有 <strong>${alertKols.length}个</strong> KOL需要关注（失联或长时间无更新）</div>
+        <button class="btn btn-sm" style="margin-left:auto;background:rgba(245,158,11,0.15);color:#fbbf24;border:1px solid rgba(245,158,11,0.3);" onclick="switchTab('kol-list');filterBy='shilian'">查看</button>
+      </div>` : ''}
+    </div>
+
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-icon">👥</div>
+        <div class="stat-value">${total||0}</div>
+        <div class="stat-label">KOL总数</div>
+      </div>
+      ${STATUS_LIST.map(st => {
+        const info = s(st);
+        return `<div class="stat-card" style="cursor:pointer;" onclick="filterToList('${st}')">
+          <div class="stat-icon">${info.dot}</div>
+          <div class="stat-value" style="color:${info.color}">${byStatus[st]||0}</div>
+          <div class="stat-label">${st}</div>
+        </div>`;
+      }).join('')}
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">🔥 需要处理</div>
+        </div>
+        <div class="card-body" style="padding:0;">
+          ${daiKols.length > 0 ? daiKols.slice(0,5).map(k => `
+            <div class="email-item" style="border-radius:0;border-left:none;border-right:none;" onclick="viewKol('${k.id}')">
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <div><strong>${countryFlag(k.country)}${k.name}</strong> <span style="color:var(--text3)">${k.channel_name||''}</span></div>
+                <span class="status-dot-badge ${s(k.status).cls}">${s(k.status).dot} ${k.status}</span>
+              </div>
+            </div>`).join('') : '<div class="empty-state" style="padding:40px;"><div class="empty-desc">没有待发货的KOL 🎉</div></div>'}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">🌍 合作地区分布</div>
+        </div>
+        <div class="card-body">
+          ${Object.keys(byCountry).length > 0 ?
+            Object.entries(byCountry).sort((a,b)=>b[1]-a[1]).map(([c,n]) => `
+              <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);">
+                <span>${countryFlag(c)}${c||'未填写'}</span>
+                <span style="color:var(--text2)">${n}个</span>
+              </div>`).join('') :
+            '<div style="color:var(--text2);font-size:14px;text-align:center;padding:20px;">暂无数据</div>'}
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:24px;">
+      <div class="card-header">
+        <div class="card-title">📺 最近更新的KOL</div>
+        <button class="btn btn-sm btn-secondary" onclick="switchTab('kol-list')">查看全部</button>
+      </div>
+      <div class="card-body" style="padding:0;">
+        ${recentKols.length > 0 ? `
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>名称</th><th>平台</th><th>国家</th><th>状态</th><th>更新时间</th><th>操作</th></tr></thead>
+            <tbody>
+              ${recentKols.map(k => `
+                <tr onclick="viewKol('${k.id}')">
+                  <td><strong>${k.name}</strong><br><code>${k.channel_name||''}</code></td>
+                  <td>${k.platform}</td>
+                  <td>${countryFlag(k.country)}${k.country||'-'}</td>
+                  <td><span class="status-dot-badge ${s(k.status).cls}">${s(k.status).dot} ${k.status}</span></td>
+                  <td>${timeAgo(k.updated_at)}</td>
+                  <td onclick="event.stopPropagation()">
+                    <button class="btn btn-sm btn-secondary" onclick="viewKol('${k.id}')">查看</button>
+                  </td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>` : '<div class="empty-state"><div class="empty-desc">还没有KOL，点击右上角添加</div></div>'}
+      </div>
+    </div>
+  `;
+}
+
+function filterToList(status) {
+  currentTab = 'kol-list';
+  render();
+  setTimeout(()=>filterBy(status), 100);
+}
+
+let filterBy = null;
+let searchQuery = '';
+
+function filterToListInit() {}
+
+// ── KOL List ────────────────────────────────────────────
+function renderKolList(el) {
+  filterBy = null;
+  el.innerHTML = `
+    <div class="search-bar">
+      <div class="search-input-wrap">
+        <input class="form-input" id="search-input" placeholder="搜索：名称、国家、频道名、标签..."
+          value="${esc(searchQuery)}" oninput="doSearch(this.value)">
+      </div>
+      <div class="filter-pills" id="filter-pills">
+        <span class="filter-pill active" onclick="doFilter(null)" id="pill-all">全部</span>
+        ${STATUS_LIST.map(st => `<span class="filter-pill" id="pill-${st}" onclick="doFilter('${st}')">${s(st).dot} ${st}</span>`).join('')}
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;margin-left:auto;">
+        <select class="form-select" id="filter-requester" style="width:140px;font-size:12px;padding:6px 10px;" onchange="applyFilters()">
+          <option value="">所有提出人</option>
+        </select>
+        <select class="form-select" id="filter-brand" style="width:140px;font-size:12px;padding:6px 10px;" onchange="applyFilters()">
+          <option value="">所有品牌</option>
+        </select>
+        <select class="form-select" id="filter-model" style="width:140px;font-size:12px;padding:6px 10px;" onchange="applyFilters()">
+          <option value="">所有型号</option>
+        </select>
+      </div>
+      <button class="btn btn-primary" onclick="openAddKol()">➕ 添加KOL</button>
+    </div>
+    <div id="kol-table-area"></div>
+  `;
+  updateFilterSelects();
+  if (searchQuery) doSearch(searchQuery);
+  else renderKolTable();
+}
+
+function doSearch(val) {
+  searchQuery = val;
+  renderKolTable();
+}
+
+function doFilter(status) {
+  filterBy = status;
+  document.querySelectorAll('.filter-pill').forEach(p => p.classList.remove('active'));
+  const pill = status ? $(`pill-${status}`) : $('pill-all');
+  if (pill) pill.classList.add('active');
+  renderKolTable();
+}
+
+function renderKolTable() {
+  let list = [...kols];
+
+  // 角色权限过滤
+  if (!canViewAll()) {
+    list = list.filter(k => k.requester === currentRole);
+  }
+
+  if (searchQuery) {
+    const q = searchQuery.toLowerCase();
+    list = list.filter(k =>
+      (k.name||'').toLowerCase().includes(q) ||
+      (k.country||'').toLowerCase().includes(q) ||
+      (k.channel_name||'').toLowerCase().includes(q) ||
+      (k.tags||'').toLowerCase().includes(q) ||
+      (k.email||'').toLowerCase().includes(q)
+    );
+  }
+  if (filterBy) list = list.filter(k => k.status === filterBy);
+
+  // 新增筛选
+  const reqVal = $('filter-requester')?.value;
+  const brandVal = $('filter-brand')?.value;
+  const modelVal = $('filter-model')?.value;
+  if (reqVal) list = list.filter(k => k.requester === reqVal);
+  if (brandVal) list = list.filter(k => (k.product_brand||'').includes(brandVal));
+  if (modelVal) list = list.filter(k => (k.product_model||'').includes(modelVal));
+
+  const area = $('kol-table-area');
+  if (!area) return;
+  area.innerHTML = list.length > 0 ? `
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>名称</th><th>平台</th><th>国家</th><th>负责人</th><th>品牌/型号</th><th>提出人</th><th>状态</th><th>视频链接</th><th>最后邮件</th><th>更新时间</th><th>操作</th></tr></thead>
+          <tbody>
+            ${list.map(k => `
+              <tr onclick="viewKol('${k.id}')">
+                <td><strong>${esc(k.name)}</strong><br><code style="font-size:11px;color:var(--text3)">${esc(k.channel_name||'')}</code></td>
+                <td>${esc(k.platform||'YouTube')}</td>
+                <td>${countryFlag(k.country)}${esc(k.country||'-')}</td>
+                <td>${esc(k.owner||'-')}</td>
+                <td><div style="font-size:12px">${esc(k.product_brand||'-')}</div><div style="font-size:11px;color:var(--text3)">${esc(k.product_model||'')}</div></td>
+                <td>${esc(k.requester||'-')}</td>
+                <td><span class="status-dot-badge ${s(k.status).cls}">${s(k.status).dot} ${esc(k.status)}</span></td>
+                <td>${k.video_url ? `<a href="${esc(k.video_url)}" target="_blank">🔗 链接</a>` : '-'}</td>
+                <td>${k.last_email_date ? `<div style="font-size:12px">${timeAgo(k.last_email_date)}</div><div style="font-size:11px;color:var(--text3)">${esc((k.last_email_content||'').substring(0,30))}</div>` : '-'}</td>
+                <td>${timeAgo(k.updated_at)}</td>
+                <td onclick="event.stopPropagation()">
+                  <div style="display:flex;gap:6px;">
+                    <button class="btn btn-sm btn-secondary" onclick="viewKol('${k.id}')">详情</button>
+                    <button class="btn btn-sm btn-danger" onclick="confirmDeleteKol('${k.id}','${esc(k.name)}')">删除</button>
+                  </div>
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+          <div style="text-align:center;padding:20px;color:var(--text2);font-size:14px;">共 ${list.length} 个KOL</div>
+  ` : `<div class="card"><div class="empty-state">
+    <div class="empty-icon">🔍</div>
+    <div class="empty-title">没有找到KOL</div>
+    <div class="empty-desc">尝试其他关键词，或添加新的KOL</div>
+  </div></div>`;
+}
+
+// ── Kanban ───────────────────────────────────────────────
+function renderKanban(el) {
+  const cols = STATUS_LIST;
+  // 角色权限过滤
+  let filteredKols = canViewAll() ? kols : kols.filter(k => k.requester === currentRole);
+
+  el.innerHTML = `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;align-items:start;">
+      ${cols.map(st => {
+        const info = s(st);
+        const items = filteredKols.filter(k => k.status === st);
+        return `
+          <div>
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:var(--surface);border:1px solid var(--border);border-radius:10px 10px 0 0;border-bottom:none;">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span>${info.dot}</span>
+                <span style="font-size:13px;font-weight:600;">${st}</span>
+              </div>
+              <span style="background:rgba(255,255,255,0.08);padding:2px 8px;border-radius:10px;font-size:12px;color:var(--text2);">${items.length}</span>
+            </div>
+            <div style="background:var(--surface);border:1px solid var(--border);border-radius:0 0 10px 10px;padding:8px;min-height:120px;">
+              ${items.map(k => `
+                <div onclick="viewKol('${k.id}')" style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:8px;cursor:pointer;transition:all 0.2s;">
+                  <div style="font-size:14px;font-weight:600;margin-bottom:4px;">${esc(k.name)}</div>
+                  <div style="font-size:12px;color:var(--text2);margin-bottom:4px;">${esc(k.channel_name||'')} ${k.country ? countryFlag(k.country) : ''}</div>
+                  ${k.video_url ? `<div style="font-size:11px;color:var(--accent2);">🔗 ${esc(k.video_url.slice(0,30))}...</div>` : ''}
+                  ${k.expected_online_date ? `<div style="font-size:11px;color:var(--text3);margin-top:4px;">📅 ${k.expected_online_date}</div>` : ''}
+                </div>
+              `).join('')}
+              ${items.length === 0 ? `<div style="text-align:center;color:var(--text3);font-size:12px;padding:20px;">暂无</div>` : ''}
+            </div>
+          </div>`;
+      }).join('')}
+    </div>
+  `;
+}
+
+// ── Add/Edit KOL ────────────────────────────────────────
+function openAddKol(kol) {
+  const isEdit = !!kol;
+  const m = document.createElement('div');
+  m.className = 'modal-overlay';
+  m.innerHTML = `
+    <div class="modal">
+      <div class="modal-header">
+        <div class="modal-title">${isEdit?'✏️ 编辑KOL':'➕ 添加KOL'}</div>
+        <div class="modal-close" onclick="this.closest('.modal-overlay').remove()">×</div>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label">KOL名称 *</label>
+            <input class="form-input" id="kol-name" value="${esc(kol?.name||'')}" placeholder="如：TechReviewer">
+          </div>
+          <div class="form-group">
+            <label class="form-label">平台</label>
+            <select class="form-select" id="kol-platform">
+              ${['YouTube','TikTok','Instagram','Facebook','Twitter/X','其他'].map(p=>`<option value="${p}" ${(kol?.platform||'')===p?'selected':''}>${p}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">国家</label>
+            <select class="form-select" id="kol-country">
+              <option value="">请选择</option>
+              ${['美国','英国','日本','韩国','德国','法国','巴西','印度','越南','泰国','印尼','加拿大','澳大利亚','俄罗斯','意大利','西班牙','墨西哥','荷兰'].map(c=>`<option value="${c}" ${(kol?.country||'')===c?'selected':''}>${countryFlag(c)}${c}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">KOL邮箱</label>
+            <input class="form-input" id="kol-email" value="${esc(kol?.email||'')}" placeholder="kol@example.com">
+          </div>
+          <div class="form-group">
+            <label class="form-label">频道名称</label>
+            <input class="form-input" id="kol-channel" value="${esc(kol?.channel_name||'')}" placeholder="如：Tech Reviews Daily">
+          </div>
+          <div class="form-group">
+            <label class="form-label">频道链接</label>
+            <input class="form-input" id="kol-channel-url" value="${esc(kol?.channel_url||'')}" placeholder="https://youtube.com/...">
+          </div>
+          <div class="form-group">
+            <label class="form-label">当前状态</label>
+            <select class="form-select" id="kol-status">
+              ${STATUS_LIST.map(st=>`<option value="${st}" ${(kol?.status||'')===st?'selected':''}>${s(st).dot} ${st}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">标签（逗号分隔）</label>
+            <input class="form-input" id="kol-tags" value="${esc(kol?.tags||'')}" placeholder="如：科技,开箱,美国">
+          </div>
+          <div class="form-group">
+            <label class="form-label">预计上线日期</label>
+            <input class="form-input" id="kol-exp-date" type="date" value="${esc(kol?.expected_online_date||'')}">
+          </div>
+          <div class="form-group">
+            <label class="form-label">视频链接</label>
+            <input class="form-input" id="kol-video-url" value="${esc(kol?.video_url||'')}" placeholder="https://youtube.com/...">
+          </div>
+          <div class="form-group">
+            <label class="form-label">负责人</label>
+            <input class="form-input" id="kol-owner" value="${esc(kol?.owner||'')}" placeholder="负责跟进的同事">
+          </div>
+          <div class="form-group">
+            <label class="form-label">推广品牌</label>
+            <input class="form-input" id="kol-brand" value="${esc(kol?.product_brand||'')}" placeholder="如：Anker">
+          </div>
+          <div class="form-group">
+            <label class="form-label">产品型号</label>
+            <input class="form-input" id="kol-model" value="${esc(kol?.product_model||'')}" placeholder="如：PowerCore 20000">
+          </div>
+          <div class="form-group">
+            <label class="form-label">需求提出人</label>
+            <input class="form-input" id="kol-requester" value="${esc(kol?.requester||'')}" placeholder="提出这个合作需求的人">
+          </div>
+        </div>
+        <div class="form-group" style="margin-top:18px;">
+          <label class="form-label">备注</label>
+          <textarea class="form-textarea" id="kol-note" placeholder="其他信息...">${esc(kol?.note||'')}</textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="this.closest('.modal-overlay').remove()">取消</button>
+        ${isEdit ? `<button class="btn btn-primary" onclick="submitEditKol('${kol.id}')">保存修改</button>` :
+                    `<button class="btn btn-primary" onclick="submitAddKol()">添加KOL</button>`}
+      </div>
+    </div>
+  `;
+  document.body.appendChild(m);
+}
+
+async function submitAddKol() {
+  try {
+    await api('POST', '/api/kols', {
+      name: $('kol-name').value,
+      platform: $('kol-platform').value,
+      country: $('kol-country').value,
+      email: $('kol-email').value,
+      channel_name: $('kol-channel').value,
+      channel_url: $('kol-channel-url').value,
+      status: $('kol-status').value,
+      tags: $('kol-tags').value,
+      expected_online_date: $('kol-exp-date').value,
+      video_url: $('kol-video-url').value,
+      note: $('kol-note').value,
+      owner: $('kol-owner').value,
+      product_brand: $('kol-brand').value,
+      product_model: $('kol-model').value,
+      requester: $('kol-requester').value,
+    });
+    showToast('KOL已添加', 'success');
+    document.querySelector('.modal-overlay')?.remove();
+    await loadAndRender();
+  } catch(e) { showToast(e.message, 'error'); }
+}
+
+async function submitEditKol(kolId) {
+  try {
+    await api('PUT', `/api/kols/${kolId}`, {
+      name: $('kol-name').value,
+      platform: $('kol-platform').value,
+      country: $('kol-country').value,
+      email: $('kol-email').value,
+      channel_name: $('kol-channel').value,
+      channel_url: $('kol-channel-url').value,
+      status: $('kol-status').value,
+      tags: $('kol-tags').value,
+      expected_online_date: $('kol-exp-date').value,
+      video_url: $('kol-video-url').value,
+      note: $('kol-note').value,
+      owner: $('kol-owner').value,
+      product_brand: $('kol-brand').value,
+      product_model: $('kol-model').value,
+      requester: $('kol-requester').value,
+    });
+    showToast('已保存', 'success');
+    document.querySelector('.modal-overlay')?.remove();
+    await loadAndRender();
+  } catch(e) { showToast(e.message, 'error'); }
+}
+
+// ── View KOL Detail ──────────────────────────────────────
+async function viewKol(kolId) {
+  const kol = await api('GET', `/api/kols/${kolId}`);
+  currentKol = kol;
+  const m = document.createElement('div');
+  m.className = 'modal-overlay';
+  m.innerHTML = `
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div class="modal-title">KOL详情</div>
+        <div class="modal-close" onclick="this.closest('.modal-overlay').remove()">×</div>
+      </div>
+      <div class="modal-body" style="padding:28px;">
+        <div class="detail-header">
+          <div class="detail-avatar">${kol.name?.charAt(0)||'K'}</div>
+          <div class="detail-info">
+            <div class="detail-name">${esc(kol.name)}</div>
+            <div class="detail-meta">
+              <span>${esc(kol.platform||'YouTube')}</span>
+              ${kol.country ? `<span>${countryFlag(kol.country)}${esc(kol.country)}</span>` : ''}
+              ${kol.channel_name ? `<span>📺 ${esc(kol.channel_name)}</span>` : ''}
+              ${kol.email ? `<span>📧 <a href="mailto:${esc(kol.email)}">${esc(kol.email)}</a></span>` : ''}
+            </div>
+            <div style="margin-top:10px;">
+              <span class="status-dot-badge ${s(kol.status).cls}" style="font-size:13px;padding:6px 16px;">
+                ${s(kol.status).dot} ${esc(kol.status)}
+              </span>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-shrink:0;">
+            <button class="btn btn-sm btn-secondary" onclick="this.closest('.modal-overlay').remove();openAddKol(currentKol)">✏️ 编辑</button>
+          </div>
+        </div>
+
+        <div class="detail-grid" style="margin-bottom:24px;">
+          <div class="detail-item"><div class="detail-key">频道链接</div><div class="detail-val">${kol.channel_url?`<a href="${esc(kol.channel_url)}" target="_blank">${esc(kol.channel_url)}</a>`:'-'}</div></div>
+          <div class="detail-item"><div class="detail-key">视频链接</div><div class="detail-val">${kol.video_url?`<a href="${esc(kol.video_url)}" target="_blank">${esc(kol.video_url)}</a>`:'-'}</div></div>
+          <div class="detail-item"><div class="detail-key">预计上线日期</div><div class="detail-val">${esc(kol.expected_online_date||'-')}</div></div>
+          <div class="detail-item"><div class="detail-key">播放量</div><div class="detail-val">${kol.views>0?kol.views.toLocaleString():'-'}</div></div>
+          <div class="detail-item" style="grid-column:1/-1;"><div class="detail-key">标签</div><div class="detail-val">${(kol.tags||'').split(',').filter(Boolean).map(t=>`<span class="tag-chip">${esc(t.trim())}</span>`).join('')||'-'}</div></div>
+          ${kol.note ? `<div class="detail-item" style="grid-column:1/-1;"><div class="detail-key">备注</div><div class="detail-val">${esc(kol.note)}</div></div>` : ''}
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;">
+          <div>
+            <div class="detail-section-title">📧 最近邮件 (${kol.emails?.length||0})</div>
+            ${(kol.emails||[]).length > 0 ? kol.emails.map(e => `
+              <div class="email-item">
+                <div class="email-subject">${esc(e.subject||'无主题')}</div>
+                <div class="email-meta">${esc(e.sender||'')} · ${e.date||''}</div>
+                <div class="email-body">${esc(e.body||'')}</div>
+              </div>`).join('') : '<div style="color:var(--text3);font-size:13px;text-align:center;padding:20px;">暂无邮件记录</div>'}
+          </div>
+          <div>
+            <div class="detail-section-title">📋 状态变更日志</div>
+            <div class="timeline">
+              ${(kol.logs||[]).length > 0 ? kol.logs.map(log => `
+                <div class="tl-item">
+                  <div class="tl-time">${log.created_at?.slice(0,16)||''}</div>
+                  ${log.old_status ? `
+                  <div class="tl-status-change">
+                    <span class="tl-from">${s(log.old_status||'').dot} ${esc(log.old_status||'')}</span>
+                    <span class="tl-arrow">→</span>
+                    <span style="color:var(--success)">${s(log.new_status||'').dot} ${esc(log.new_status||'')}</span>
+                  </div>` : `
+                  <div class="tl-content"><span style="color:var(--accent)">创建</span> · ${esc(log.reason||'')}</div>`}
+                </div>`).join('') : '<div style="color:var(--text3);font-size:13px;text-align:center;padding:20px;">暂无日志</div>'}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(m);
+}
+
+async function confirmDeleteKol(kolId, kolName) {
+  if (!confirm(`确定删除 KOL "${kolName}" 吗？此操作不可恢复。`)) return;
+  try {
+    await api('DELETE', `/api/kols/${kolId}`);
+    showToast('已删除', 'success');
+    await loadAndRender();
+  } catch(e) { showToast(e.message, 'error'); }
+}
+
+// ── Settings ─────────────────────────────────────────────
+function openSettings() {
+  const m = document.createElement('div');
+  m.className = 'modal-overlay';
+  m.innerHTML = `
+    <div class="modal">
+      <div class="modal-header">
+        <div class="modal-title">⚙️ 系统设置</div>
+        <div class="modal-close" onclick="this.closest('.modal-overlay').remove()">×</div>
+      </div>
+      <div class="modal-body">
+        <div class="setting-item">
+          <div class="setting-info">
+            <div class="setting-title">📧 Gmail 邮件地址</div>
+            <div class="setting-desc">用于接收KOL邮件的Gmail地址</div>
+          </div>
+          <div class="setting-control">
+            <input class="form-input" id="cfg-gmail-user" value="${esc(config.gmail_user||'')}" style="width:280px;" placeholder="cnyzq333@gmail.com">
+          </div>
+        </div>
+        <div class="setting-item">
+          <div class="setting-info">
+            <div class="setting-title">🔑 Gmail 应用专用密码</div>
+            <div class="setting-desc">在 Google 账号 → 安全 → 应用专用密码 中生成<br><a href="https://myaccount.google.com/security" target="_blank" style="color:var(--accent2)">去Google账号安全设置 →</a></div>
+          </div>
+          <div class="setting-control">
+            <input class="form-input" id="cfg-gmail-pw" value="${config.gmail_password&&config.gmail_password!=='******'?'******':''}" style="width:280px;" placeholder="留空则不修改">
+          </div>
+        </div>
+        <div class="setting-item">
+          <div class="setting-info">
+            <div class="setting-title">💬 企业微信群机器人 Webhook</div>
+            <div class="setting-desc">在企业微信群添加群机器人，复制 Webhook 地址<br>开启后，KOL状态变更会自动推送提醒</div>
+          </div>
+          <div class="setting-control">
+            <input class="form-input" id="cfg-wecom-url" value="${esc(config.wecom_webhook||'')}" style="width:280px;" placeholder="https://qyapi.weixin.qq.com/...">
+          </div>
+        </div>
+        <div class="setting-item">
+          <div class="setting-info">
+            <div class="setting-title">🔔 启用企业微信提醒</div>
+            <div class="setting-desc">开启后，每次KOL状态变更都会推送通知到企业微信群</div>
+          </div>
+          <div class="setting-control">
+            <input type="checkbox" id="cfg-wecom-enabled" ${config.wecom_enabled?'checked':''}>
+          </div>
+        </div>
+        <div class="setting-item">
+          <div class="setting-info">
+            <div class="setting-title">🤖 OpenAI API Key</div>
+            <div class="setting-desc">用于AI分析KOL邮件内容判断状态（可选，留空使用规则匹配）<br><a href="https://platform.openai.com/api-keys" target="_blank" style="color:var(--accent2)">去 OpenAI 获取 Key →</a></div>
+          </div>
+          <div class="setting-control">
+            <input class="form-input" id="cfg-openai-key" value="${config.openai_key&&config.openai_key!=='******'?'******':''}" style="width:280px;" placeholder="sk-...">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="this.closest('.modal-overlay').remove()">取消</button>
+        <button class="btn btn-primary" onclick="saveSettings()">💾 保存设置</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(m);
+}
+
+async function saveSettings() {
+  try {
+    const gmailPw = $('cfg-gmail-pw').value;
+    const openaiKey = $('cfg-openai-key').value;
+    await api('POST', '/api/config', {
+      gmail_user: $('cfg-gmail-user').value,
+      gmail_password: gmailPw === '' ? '******' : (gmailPw || (config.gmail_password !== '******' ? config.gmail_password : '')),
+      wecom_webhook: $('cfg-wecom-url').value,
+      wecom_enabled: $('cfg-wecom-enabled').checked,
+      openai_key: openaiKey === '' ? '******' : (openaiKey || (config.openai_key !== '******' ? config.openai_key : '')),
+      monitor_interval: 1
+    });
+    showToast('设置已保存', 'success');
+    document.querySelector('.modal-overlay')?.remove();
+    config = await api('GET', '/api/config');
+  } catch(e) { showToast(e.message, 'error'); }
+}
+
+// ── Init ─────────────────────────────────────────────────
+render();
+</script>
+</body>
+</html>
