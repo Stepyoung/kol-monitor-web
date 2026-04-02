@@ -25,118 +25,149 @@ DB_PATH = os.path.join(BASE_DIR, "kol_monitor.db")
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 EMAIL_STATE_PATH = os.path.join(BASE_DIR, "email_state.json")
 
-# ── Database ──────────────────────────────────────────────
+# ── Database (SQLite 本地 / PostgreSQL Supabase) ─────────
+_is_pg = bool(os.environ.get("DATABASE_URL"))
+
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+    if _is_pg:
+        import psycopg2
+        from urllib.parse import urlparse
+        url = urlparse(os.environ["DATABASE_URL"])
+        conn = psycopg2.connect(
+            host=url.hostname, port=url.port or 5432,
+            user=url.username, password=url.password, database=url.path[1:]
+        )
+        return _PGWrapper(conn)
+    else:
+        conn = sqlite3.connect(DB_PATH)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+class _SqlRow:
+    """兼容 sqlite3.Row 风格的 PostgreSQL 行对象"""
+    def __init__(self, d): self._d = d
+    def __getitem__(self, k):
+        if isinstance(k, int):
+            return list(self._d.values())[k]
+        return self._d[k]
+    def __getattr__(self, k): return self._d.get(k)
+    def __iter__(self): return iter(self._d)
+    def keys(self): return list(self._d.keys())
+    def values(self): return list(self._d.values())
+    def items(self): return self._d.items()
+    def dict(self): return self._d
+    def __len__(self): return len(self._d)
+
+class _PGCursor:
+    def __init__(self, conn):
+        self._conn = conn
+        self._cur = conn.cursor()
+        self.description = []
+    def execute(self, sql, params=None):
+        params = params or ()
+        sql = sql.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
+        self._cur.execute(sql, params)
+        self.description = self._cur.description or []
+        return self
+    def executemany(self, sql, params=None):
+        for p in (params or []): self._cur.execute(sql, p)
+        self.description = self._cur.description or []
+        return self
+    def fetchone(self):
+        d = self._cur.fetchone()
+        if d and self.description:
+            return _SqlRow(dict(zip([x[0] for x in self.description], d)))
+        return None
+    def fetchall(self):
+        rows = self._cur.fetchall()
+        if not rows: return []
+        return [_SqlRow(dict(zip([x[0] for x in self.description], r))) for r in rows]
+    def fetchmany(self, n=None):
+        rows = self._cur.fetchmany(n)
+        if not rows: return []
+        return [_SqlRow(dict(zip([x[0] for x in self.description], r))) for r in rows]
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+    def __iter__(self): return iter(self.fetchall() or [])
+
+class _PGWrapper:
+    def __init__(self, conn):
+        self._conn = conn
+    def cursor(self): return _PGCursor(self._conn)
+    def execute(self, sql, params=None): return self.cursor().execute(sql, params)
+    def executescript(self, sql): [self.execute(s) for s in sql.split(";") if s.strip()]
+    def commit(self): self._conn.commit()
+    def close(self): self._conn.close()
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+
+
 
 def init_db():
     conn = get_db()
     c = conn.cursor()
-    c.executescript("""
-        CREATE TABLE IF NOT EXISTS kols (
-            id TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            email TEXT,
-            country TEXT,
-            channel_name TEXT,
-            channel_url TEXT,
-            platform TEXT DEFAULT 'YouTube',
-            tags TEXT,
-            status TEXT NOT NULL DEFAULT '待发货',
-            note TEXT,
-            expected_online_date TEXT,
-            video_url TEXT,
-            views INTEGER DEFAULT 0,
-            last_email_date TEXT,
-            last_email_content TEXT,
-            owner TEXT,
-            product_brand TEXT,
-            product_model TEXT,
-            requester TEXT,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        );
+    is_sqlite = not _is_pg
 
-        CREATE TABLE IF NOT EXISTS emails (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            kol_id TEXT,
-            msg_id TEXT,
-            sender TEXT,
-            subject TEXT,
-            body TEXT,
-            date TEXT,
-            analyzed_status TEXT,
-            created_at TEXT NOT NULL,
-            FOREIGN KEY(kol_id) REFERENCES kols(id)
-        );
+    tables = {
+        "kols": """
+            CREATE TABLE IF NOT EXISTS kols (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT, country TEXT,
+                channel_name TEXT, channel_url TEXT, platform TEXT DEFAULT 'YouTube',
+                tags TEXT, status TEXT NOT NULL DEFAULT '待发货', note TEXT,
+                expected_online_date TEXT, video_url TEXT, views INTEGER DEFAULT 0,
+                last_email_date TEXT, last_email_content TEXT, owner TEXT,
+                product_brand TEXT, product_model TEXT, requester TEXT,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            )""",
+        "emails": """
+            CREATE TABLE IF NOT EXISTS emails (
+                id IDENTITY_TYPE PRIMARY KEY, kol_id TEXT, msg_id TEXT,
+                sender TEXT, subject TEXT, body TEXT, date TEXT,
+                analyzed_status TEXT, created_at TEXT NOT NULL
+            )""",
+        "status_logs": """
+            CREATE TABLE IF NOT EXISTS status_logs (
+                id IDENTITY_TYPE PRIMARY KEY, kol_id TEXT NOT NULL,
+                old_status TEXT, new_status TEXT, reason TEXT, created_at TEXT NOT NULL
+            )""",
+        "seo_keywords": """
+            CREATE TABLE IF NOT EXISTS seo_keywords (
+                id IDENTITY_TYPE PRIMARY KEY, keyword TEXT UNIQUE NOT NULL,
+                category TEXT, usage_count INTEGER DEFAULT 0,
+                last_used_at TEXT, created_at TEXT NOT NULL
+            )""",
+        "youtube_uploads": """
+            CREATE TABLE IF NOT EXISTS youtube_uploads (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT,
+                keywords_used TEXT, video_topic TEXT, video_url TEXT,
+                upload_date TEXT, views INTEGER DEFAULT 0, created_by TEXT,
+                created_at TEXT NOT NULL
+            )""",
+        "blog_posts": """
+            CREATE TABLE IF NOT EXISTS blog_posts (
+                id TEXT PRIMARY KEY, title_en TEXT, title_zh TEXT,
+                content_en TEXT, content_zh TEXT, meta_desc_en TEXT, meta_desc_zh TEXT,
+                keywords_used TEXT, blog_topic TEXT, blog_url TEXT, publish_date TEXT,
+                word_count INTEGER DEFAULT 0, created_by TEXT, created_at TEXT NOT NULL
+            )"""
+    }
 
-        CREATE TABLE IF NOT EXISTS status_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            kol_id TEXT NOT NULL,
-            old_status TEXT,
-            new_status TEXT,
-            reason TEXT,
-            created_at TEXT NOT NULL,
-            FOREIGN KEY(kol_id) REFERENCES kols(id)
-        );
+    for name, sql in tables.items():
+        if is_sqlite:
+            sql = sql.replace("IDENTITY_TYPE", "INTEGER PRIMARY KEY AUTOINCREMENT")
+        else:
+            sql = sql.replace("IDENTITY_TYPE", "SERIAL PRIMARY KEY")
+        try:
+            c.execute(sql)
+        except Exception as e:
+            print(f"创建表 {name} 出错（可能已存在）: {e}")
 
-        -- YouTube SEO 关键词库
-        CREATE TABLE IF NOT EXISTS seo_keywords (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            keyword TEXT UNIQUE NOT NULL,
-            category TEXT,
-            usage_count INTEGER DEFAULT 0,
-            last_used_at TEXT,
-            created_at TEXT NOT NULL
-        );
+    # 迁移：给现有表添加新字段（仅 SQLite 需要）
+    if is_sqlite:
+        for col in ["owner","product_brand","product_model","requester"]:
+            try: c.execute(f"ALTER TABLE kols ADD COLUMN {col} TEXT")
+            except: pass
 
-        -- YouTube Shorts 上传记录
-        CREATE TABLE IF NOT EXISTS youtube_uploads (
-            id TEXT PRIMARY KEY,
-            title TEXT NOT NULL,
-            description TEXT,
-            keywords_used TEXT,
-            video_topic TEXT,
-            video_url TEXT,
-            upload_date TEXT,
-            views INTEGER DEFAULT 0,
-            created_by TEXT,
-            created_at TEXT NOT NULL
-        );
-
-        -- SEO 博客文章记录
-        CREATE TABLE IF NOT EXISTS blog_posts (
-            id TEXT PRIMARY KEY,
-            title_en TEXT,
-            title_zh TEXT,
-            content_en TEXT,
-            content_zh TEXT,
-            meta_desc_en TEXT,
-            meta_desc_zh TEXT,
-            keywords_used TEXT,
-            blog_topic TEXT,
-            blog_url TEXT,
-            publish_date TEXT,
-            word_count INTEGER DEFAULT 0,
-            created_by TEXT,
-            created_at TEXT NOT NULL
-        );
-    """)
-    # 迁移：给现有表添加新字段
-    try:
-        c.execute("ALTER TABLE kols ADD COLUMN owner TEXT")
-    except: pass
-    try:
-        c.execute("ALTER TABLE kols ADD COLUMN product_brand TEXT")
-    except: pass
-    try:
-        c.execute("ALTER TABLE kols ADD COLUMN product_model TEXT")
-    except: pass
-    try:
-        c.execute("ALTER TABLE kols ADD COLUMN requester TEXT")
-    except: pass
     conn.commit()
     conn.close()
 
@@ -418,7 +449,8 @@ def get_filters():
 @app.get("/api/stats")
 def get_stats():
     conn = get_db()
-    total = conn.execute("SELECT COUNT(*) FROM kols").fetchone()[0]
+    total_row = conn.execute("SELECT COUNT(*) as cnt FROM kols").fetchone()
+    total = getattr(total_row, "cnt", total_row[0] if total_row else 0)
     by_status = conn.execute(
         "SELECT status, COUNT(*) as cnt FROM kols GROUP BY status"
     ).fetchall()
@@ -472,7 +504,8 @@ def add_keyword(body: KeywordCreate):
             (body.keyword.strip(), body.category or "", now)
         )
         conn.commit()
-        new_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        row = conn.execute("SELECT lastval()").fetchone() if _is_pg else conn.execute("SELECT last_insert_rowid()").fetchone()
+        new_id = row[0] if hasattr(row, "__iter__") else row
         conn.close()
         return {"ok": True, "id": new_id}
     except Exception as e:
@@ -1130,7 +1163,11 @@ async def startup():
 def _seed_seo_keywords():
     """仅在关键词库为空时写入初始数据"""
     conn = get_db()
-    count = conn.execute("SELECT COUNT(*) FROM seo_keywords").fetchone()[0]
+    try:
+        row = conn.execute("SELECT COUNT(*) as cnt FROM seo_keywords").fetchone()
+        count = row["cnt"] if hasattr(row, "cnt") else row[0]
+    except:
+        count = 0
     if count > 0:
         conn.close()
         return
